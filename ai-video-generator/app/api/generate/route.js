@@ -1,0 +1,90 @@
+import { SHORT_MAX_SEC, MIN_SEC, MAX_SEC } from '../../../lib/config';
+
+export const maxDuration = 60; // seconds (Vercel function limit)
+
+const clamp = (n, a, b) => Math.min(b, Math.max(a, n));
+const j = (obj, status = 200) => Response.json(obj, { status });
+
+const SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['title', 'scenes'],
+  properties: {
+    title: { type: 'string' },
+    scenes: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['heading', 'text', 'points', 'narration'],
+        properties: {
+          heading: { type: 'string' },
+          text: { type: 'string' },
+          points: { type: 'array', items: { type: 'string' } },
+          narration: { type: 'string' }
+        }
+      }
+    }
+  }
+};
+
+export async function POST(req) {
+  try {
+    const key = process.env.OPENAI_API_KEY;
+    if (!key) return j({ error: 'OPENAI_API_KEY is not set on the server.' }, 500);
+    if (process.env.ACCESS_CODE && req.headers.get('x-access-code') !== process.env.ACCESS_CODE) {
+      return j({ error: 'Invalid access code.' }, 401);
+    }
+
+    const body = await req.json();
+    const topic = String(body.topic || '').trim().slice(0, 200);
+    if (topic.length < 3) return j({ error: 'Please enter a topic.' }, 400);
+
+    // Duration decides the format: short = vertical + quick scenes, long = landscape + slower scenes.
+    const durationSec = clamp(Math.round(Number(body.durationSec) || 60), MIN_SEC, MAX_SEC);
+    const mode = durationSec <= SHORT_MAX_SEC ? 'short' : 'long';
+    const n = clamp(Math.round(durationSec / (mode === 'short' ? 6 : 25)), 3, 24);
+    const segSec = durationSec / n;
+    const words = Math.round(segSec * 2.2); // spoken words that fit one scene
+    const textWords = mode === 'short' ? 8 : 16;
+    const pointCount = mode === 'short' ? 3 : 4;
+
+    const system =
+      'You write scripts for animated explainer videos. Return JSON that matches the schema. ' +
+      'Rules: exactly ' + n + ' scenes. Scene 1 is a hook/intro; the last scene is a short wrap-up. ' +
+      'Each scene: "heading" at most 6 words; "text" one sentence of at most ' + textWords + ' words; ' +
+      '"points" exactly ' + pointCount + ' phrases of at most 4 words each; ' +
+      '"narration" about ' + words + ' words, written to be spoken aloud (no emojis, markdown or symbols). ' +
+      'Be accurate. Do not invent statistics, quotes, prices or dates; if unsure, stay general. ' +
+      'Write in the same language as the topic.';
+
+    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+      body: JSON.stringify({
+        model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: 'Topic: ' + topic + '\nFormat: ' + mode + ' video, about ' + durationSec + ' seconds.' }
+        ],
+        response_format: { type: 'json_schema', json_schema: { name: 'video_script', strict: true, schema: SCHEMA } }
+      })
+    });
+
+    const data = await res.json();
+    if (!res.ok) return j({ error: data?.error?.message || 'OpenAI request failed.' }, 502);
+
+    const script = JSON.parse(data.choices[0].message.content);
+    const scenes = (script.scenes || []).slice(0, 24).map((s) => ({
+      heading: String(s.heading || '').slice(0, 80),
+      text: String(s.text || '').slice(0, 200),
+      points: (s.points || []).slice(0, 5).map((p) => String(p).slice(0, 40)),
+      narration: String(s.narration || '').slice(0, 900)
+    }));
+    if (!scenes.length) return j({ error: 'The model returned no scenes. Try again.' }, 502);
+
+    return j({ mode, durationSec, title: String(script.title || topic).slice(0, 100), scenes });
+  } catch (e) {
+    return j({ error: 'Something went wrong: ' + e.message }, 500);
+  }
+}
