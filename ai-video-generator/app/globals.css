@@ -17,3 +17,11 @@ input{font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:
 .err{color:#c0392b;font-size:14px}
 .out{margin-top:24px;display:grid;gap:12px;justify-items:center}
 .out iframe{width:100%;border:1px solid var(--line);border-radius:14px;background:var(--card)}
+.kit{margin-top:32px;display:grid;gap:16px}
+.kit h2{font-family:Georgia,serif;font-weight:500;margin:0}
+.kit h3{margin:0;font-size:16px}
+.kit em{font-style:normal;font-weight:400;font-size:13px;color:var(--mut)}
+.block{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;display:grid;gap:10px}
+.trow,.hrow{display:flex;justify-content:space-between;align-items:center;gap:12px}
+textarea{font:inherit;font-size:14px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--fg);width:100%;resize:vertical}
+.tags{margin:0;font-size:14px;color:var(--mut);word-break:break-word}

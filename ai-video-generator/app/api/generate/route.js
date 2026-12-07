@@ -8,9 +8,21 @@ const j = (obj, status = 200) => Response.json(obj, { status });
 const SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['title', 'scenes'],
+  required: ['title', 'scenes', 'youtube'],
   properties: {
     title: { type: 'string' },
+    youtube: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['titles', 'description', 'tags', 'thumbnailHeadline', 'thumbnailSubtext'],
+      properties: {
+        titles: { type: 'array', items: { type: 'string' } },
+        description: { type: 'string' },
+        tags: { type: 'array', items: { type: 'string' } },
+        thumbnailHeadline: { type: 'string' },
+        thumbnailSubtext: { type: 'string' }
+      }
+    },
     scenes: {
       type: 'array',
       items: {
@@ -56,6 +68,10 @@ export async function POST(req) {
       '"points" exactly ' + pointCount + ' phrases of at most 4 words each; ' +
       '"narration" about ' + words + ' words, written to be spoken aloud (no emojis, markdown or symbols). ' +
       'Be accurate. Do not invent statistics, quotes, prices or dates; if unsure, stay general. ' +
+      'Also fill "youtube": exactly 5 distinct "titles" of at most 70 characters, each with a different angle ' +
+      '(curiosity, how-to, benefit, number or question, direct); "description" of 2 to 3 sentences summarising the video ' +
+      'plus a one-line call to action, with no hashtags and no timestamps; 15 to 20 "tags" of 1 to 3 words each without # ; ' +
+      '"thumbnailHeadline" of 2 to 4 punchy words; "thumbnailSubtext" of at most 6 words. ' +
       'Write in the same language as the topic.';
 
     const res = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -83,7 +99,39 @@ export async function POST(req) {
     }));
     if (!scenes.length) return j({ error: 'The model returned no scenes. Try again.' }, 502);
 
-    return j({ mode, durationSec, title: String(script.title || topic).slice(0, 100), scenes });
+    // YouTube kit: titles, description (with chapters for long videos), tags, thumbnail text
+    const yt = script.youtube || {};
+    const title = String(script.title || topic).slice(0, 100);
+    const fmtT = (s) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+    const tags = [];
+    let tagLen = 0;
+    for (const t of yt.tags || []) {
+      const tag = String(t).replace(/^#/, '').trim().slice(0, 60);
+      if (!tag || tagLen + tag.length + 1 > 450) continue; // YouTube allows about 500 characters in total
+      tags.push(tag);
+      tagLen += tag.length + 1;
+    }
+    const titles = (yt.titles || []).map((t) => String(t).trim().slice(0, 100)).filter(Boolean).slice(0, 5);
+    let description = String(yt.description || '').trim().slice(0, 1500);
+    const seg = durationSec / scenes.length;
+    if (mode === 'long' && scenes.length >= 3 && seg >= 10) {
+      description += '\n\nChapters:\n' + scenes.map((s, i) => fmtT(i * seg) + ' ' + s.heading).join('\n');
+    }
+    const hashtags = (mode === 'short' ? ['Shorts'] : [])
+      .concat(tags.map((t) => t.replace(/[^A-Za-z0-9]/g, '')))
+      .filter(Boolean).slice(0, 3).map((h) => '#' + h);
+    if (hashtags.length) description += '\n\n' + hashtags.join(' ');
+
+    return j({
+      mode, durationSec, title, scenes,
+      youtube: {
+        titles: titles.length ? titles : [title],
+        description,
+        tags,
+        thumbnailHeadline: String(yt.thumbnailHeadline || title).slice(0, 40),
+        thumbnailSubtext: String(yt.thumbnailSubtext || '').slice(0, 60)
+      }
+    });
   } catch (e) {
     return j({ error: 'Something went wrong: ' + e.message }, 500);
   }

@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { buildPlayerHtml } from '../lib/player';
+import YouTubeKit from './components/YouTubeKit';
 import { SHORT_MAX_SEC, MIN_SEC, MAX_SEC } from '../lib/config';
 
 const PRESETS = [
@@ -87,6 +88,7 @@ export default function Home() {
           <button className="chip" onClick={download}>Download HTML</button>
         </div>
       )}
+      {video && video.youtube && <YouTubeKit key={video.title + video.durationSec + video.scenes.length} video={video} />}
     </main>
   );
 }

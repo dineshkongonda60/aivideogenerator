@@ -27,3 +27,6 @@ The API route is public once deployed. Set `ACCESS_CODE` so only people with the
 - Scene pacing (6 s short, 25 s long), word counts, prompt rules: `app/api/generate/route.js`
 - Look and animations: the template in `lib/player.js`
 - Model: set `OPENAI_MODEL` (needs Structured Outputs support)
+
+## YouTube kit
+Each generation also returns 5 title options, a description (with chapter timestamps for long videos and `#Shorts` for short ones), tags trimmed to fit YouTube's 500-character limit, and thumbnail text. The thumbnail is drawn in the browser on a canvas (1280x720 for long videos, 1080x1920 for shorts); edit the headline, pick a colour theme and download the PNG. Edit `app/components/YouTubeKit.js` to change themes or layout.
