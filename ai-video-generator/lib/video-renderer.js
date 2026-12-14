@@ -136,6 +136,22 @@ async function generateNarration(video, directory) {
   return combinedAudio;
 }
 
+async function writeFrame(stream, buffer) {
+  if (stream.destroyed || stream.writableEnded) {
+    throw new Error('FFmpeg input stream closed unexpectedly');
+  }
+
+  await new Promise((resolve, reject) => {
+    stream.write(buffer, error => {
+      if (error) {
+        reject(error);
+      } else {
+        resolve();
+      }
+    });
+  });
+}
+
 async function renderSilentVideo(video, directory) {
   const width = video.mode === 'short' ? 540 : 960;
   const height = video.mode === 'short' ? 960 : 540;
@@ -178,17 +194,27 @@ async function renderSilentVideo(video, directory) {
     });
 
     ffmpeg = spawn('ffmpeg', [
-      '-y',
-      '-f', 'image2pipe',
-      '-framerate', String(fps),
-      '-vcodec', 'png',
-      '-i', 'pipe:0',
-      '-c:v', 'libx264',
-      '-pix_fmt', 'yuv420p',
-      '-preset', 'ultrafast',
-      '-movflags', '+faststart',
-      output
-    ]);
+  '-hide_banner',
+  '-loglevel', 'error',
+  '-y',
+
+  '-f', 'image2pipe',
+  '-framerate', String(fps),
+  '-vcodec', 'png',
+  '-i', 'pipe:0',
+
+  '-an',
+  '-c:v', 'libx264',
+  '-pix_fmt', 'yuv420p',
+  '-preset', 'ultrafast',
+
+  '-movflags', '+faststart',
+
+  output
+], {
+  windowsHide: true,
+  stdio: ['pipe', 'ignore', 'pipe']
+});
 
     let stderr = '';
 
@@ -196,15 +222,33 @@ async function renderSilentVideo(video, directory) {
       stderr += d.toString();
     });
 
-    const ffmpegExit = new Promise((resolve, reject) => {
-      ffmpeg.on('error', reject);
+    let ffmpegProcessError = null;
 
-      ffmpeg.on('close', code => {
-        if (code === 0) resolve();
-        else reject(new Error(stderr.slice(-3000)));
-      });
-    });
+const ffmpegExit = new Promise((resolve, reject) => {
 
+  ffmpeg.on('error', error => {
+    ffmpegProcessError = error;
+    reject(error);
+  });
+
+  ffmpeg.on('close', (code, signal) => {
+
+    if (code === 0) {
+      resolve();
+      return;
+    }
+
+    reject(
+      new Error(
+        `FFmpeg failed.\n` +
+        `Exit code: ${code}\n` +
+        `Signal: ${signal}\n` +
+        `Process error: ${ffmpegProcessError?.message || 'none'}\n` +
+        `FFmpeg output:\n${stderr || '(empty)'}`
+      )
+    );
+  });
+});
     for (let frame = 0; frame < totalFrames; frame++) {
       const timestamp = frame * 1000 / fps;
 
@@ -216,10 +260,14 @@ async function renderSilentVideo(video, directory) {
         type: 'png',
         animations: 'allow'
       });
-
-      if (!ffmpeg.stdin.write(screenshot)) {
-        await once(ffmpeg.stdin, 'drain');
+      if (frame === 0) {
+        console.log('First frame captured successfully');
+        console.log('Frame size:', screenshot.length, 'bytes');
+        console.log('Resolution:', width, 'x', height);
+        console.log('FPS:', fps);
       }
+
+      await writeFrame(ffmpeg.stdin, screenshot);
 
       if (frame % 150 === 0) {
         console.log(
